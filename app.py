@@ -11,9 +11,10 @@ from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton, ReplyKey
 
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = int(os.getenv("ADMIN_ID"))
+ADMIN_IDS = [int(x.strip()) for x in os.getenv("ADMIN_ID").split(",")]
 
-bot = Bot(BOT_TOKEN)dp = Dispatcher()
+bot = Bot(BOT_TOKEN)
+dp = Dispatcher()
 
 DB = "nail_bot.db"
 
@@ -164,7 +165,7 @@ async def my(message: Message):
 
 @dp.message(Command("admin"))
 async def admin(message: Message):
-    if message.from_user.id != ADMIN_ID:
+    if message.from_user.id not in ADMIN_IDS:
         await message.answer("Нет доступа.")
         return
     async with aiosqlite.connect(DB) as db:
