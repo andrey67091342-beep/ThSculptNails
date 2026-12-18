@@ -1,8 +1,10 @@
 import asyncio
 import os
+import threading
 from datetime import datetime, timedelta
 from dotenv import load_dotenv
 import aiosqlite
+from flask import Flask
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
@@ -181,9 +183,20 @@ async def admin(message: Message):
     )
     await message.answer(text)
 
-async def main():
+async def run_bot():
     await init_db()
     await dp.start_polling(bot)
 
+app = Flask(__name__)
+
+@app.route("/")
+def health():
+    return "ok"
+
+def run_flask():
+    port = int(os.getenv("PORT", 8080))
+    app.run(host="0.0.0.0", port=port)
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    threading.Thread(target=run_flask, daemon=True).start()
+    asyncio.run(run_bot())
