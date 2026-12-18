@@ -1,7 +1,7 @@
 import asyncio
 import os
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime
 from dotenv import load_dotenv
 import aiosqlite
 from flask import Flask
@@ -31,7 +31,22 @@ SERVICES = {
     "Наращивание 5+": 1500,
 }
 
-WORK_HOURS = list(range(10, 20))
+# Расписание из твоего сообщения (декабрь 2026)
+SCHEDULE = {
+    "10.12.2026": ["17:00"],
+    "11.12.2026": ["17:00"],
+    "13.12.2026": ["11:00"],
+    "14.12.2026": ["11:00"],
+    "16.12.2026": ["17:00", "21:00"],
+    "17.12.2026": ["17:00", "21:00"],
+    "20.12.2026": ["17:00", "21:00"],
+    "21.12.2026": ["11:00", "11:30", "18:00"],
+    "25.12.2026": ["17:00", "21:00"],
+    "26.12.2026": ["17:00", "21:00"],
+    "28.12.2026": ["11:00", "18:00"],
+    "30.12.2026": ["17:00"],
+    "31.12.2026": ["12:00"],
+}
 
 PRICE_TEXT = (
     "🦴 ПРАЙС 🦴\n\n"
@@ -86,17 +101,14 @@ def service_kb():
     )
 
 def date_kb():
-    today = datetime.now().date()
-    days = [today + timedelta(days=i) for i in range(1, 8)]
-    return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=d.strftime("%d.%m.%Y"))] for d in days],
-        resize_keyboard=True,
-    )
+    rows = [[KeyboardButton(text=d)] for d in SCHEDULE.keys()]
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
-def time_kb():
+def time_kb(date_str):
+    times = SCHEDULE.get(date_str, [])
     rows = []
-    for i in range(0, len(WORK_HOURS), 3):
-        rows.append([KeyboardButton(text=f"{h:02d}:00") for h in WORK_HOURS[i:i+3]])
+    for i in range(0, len(times), 3):
+        rows.append([KeyboardButton(text=t) for t in times[i:i+3]])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
 
 @dp.message(CommandStart())
@@ -127,20 +139,23 @@ async def choose_service(message: Message, state: FSMContext):
     await state.set_state(Booking.date)
     await message.answer("Выбери дату:", reply_markup=date_kb())
 
-@dp.message(Booking.date)
+@dp.message(Booking.date, F.text.in_(SCHEDULE.keys()))
 async def choose_date(message: Message, state: FSMContext):
-    try:
-        datetime.strptime(message.text, "%d.%m.%Y")
-    except ValueError:
-        await message.answer("Неверный формат даты. Выбери кнопкой.")
-        return
     await state.update_data(date=message.text)
     await state.set_state(Booking.time)
-    await message.answer("Выбери время:", reply_markup=time_kb())
+    await message.answer("Выбери время:", reply_markup=time_kb(message.text))
+
+@dp.message(Booking.date)
+async def choose_date_invalid(message: Message):
+    await message.answer("Выбери дату из списка кнопками.")
 
 @dp.message(Booking.time)
 async def choose_time(message: Message, state: FSMContext):
     data = await state.get_data()
+    available = SCHEDULE.get(data["date"], [])
+    if message.text not in available:
+        await message.answer("Этого времени нет в расписании. Выбери кнопкой.")
+        return
     async with aiosqlite.connect(DB) as db:
         cur = await db.execute(
             "SELECT 1 FROM appointments WHERE date=? AND time=?",
