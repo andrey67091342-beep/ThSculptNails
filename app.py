@@ -3,7 +3,7 @@ import os
 import threading
 from datetime import datetime
 from dotenv import load_dotenv
-import aiosqlite
+import asyncpg
 from flask import Flask
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
@@ -22,11 +22,10 @@ from aiogram.types import (
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [int(x.strip()) for x in os.getenv("ADMIN_ID").split(",")]
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
-
-DB = "nail_bot.db"
 
 SERVICES = {
     "Снятие покрытия": 350,
@@ -84,21 +83,21 @@ class Booking(StatesGroup):
     phone = State()
 
 async def init_db():
-    async with aiosqlite.connect(DB) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS appointments (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER,
-                username TEXT,
-                service TEXT,
-                date TEXT,
-                time TEXT,
-                name TEXT,
-                phone TEXT,
-                created_at TEXT
-            )
-        """)
-        await db.commit()
+    conn = await asyncpg.connect(DATABASE_URL)
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS appointments (
+            id SERIAL PRIMARY KEY,
+            user_id BIGINT,
+            username TEXT,
+            service TEXT,
+            date TEXT,
+            time TEXT,
+            name TEXT,
+            phone TEXT,
+            created_at TEXT
+        )
+    """)
+    await conn.close()
 
 def main_menu_kb():
     return ReplyKeyboardMarkup(
@@ -108,9 +107,7 @@ def main_menu_kb():
             [
                 KeyboardButton(
                     text="📸 Фото работ",
-                    web_app=WebAppInfo(
-                        url="https://andrey67091342-beep.github.io/ThSculptNails/"
-                    ),
+                    web_app=WebAppInfo(url="https://andrey67091342-beep.github.io/ThSculptNails/")
                 )
             ],
         ],
@@ -120,9 +117,7 @@ def main_menu_kb():
 def service_kb():
     buttons = []
     for name, price in SERVICES.items():
-        buttons.append(
-            [InlineKeyboardButton(text=f"{name} — {price} ₽", callback_data=f"svc|{name}")]
-        )
+        buttons.append([InlineKeyboardButton(text=f"{name} — {price} ₽", callback_data=f"svc|{name}")])
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -177,11 +172,12 @@ async def choose_date(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data.startswith("time|"))
 async def choose_time(callback: CallbackQuery, state: FSMContext):
     _, d, t = callback.data.split("|")
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute("SELECT 1 FROM appointments WHERE date=? AND time=?", (d, t))
-        if await cur.fetchone():
-            await callback.answer("Это время уже занято!", show_alert=True)
-            return
+    conn = await asyncpg.connect(DATABASE_URL)
+    row = await conn.fetchrow("SELECT 1 FROM appointments WHERE date=$1 AND time=$2", d, t)
+    await conn.close()
+    if row:
+        await callback.answer("Это время уже занято!", show_alert=True)
+        return
     await state.update_data(time=t)
     await state.set_state(Booking.name)
     await callback.message.edit_text("Как тебя зовут?")
@@ -202,22 +198,20 @@ async def choose_name(message: Message, state: FSMContext):
 @dp.message(Booking.phone)
 async def choose_phone(message: Message, state: FSMContext):
     data = await state.get_data()
-    async with aiosqlite.connect(DB) as db:
-        await db.execute(
-            "INSERT INTO appointments (user_id, username, service, date, time, name, phone, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                message.from_user.id,
-                message.from_user.username,
-                data.get("service", ""),
-                data.get("date", ""),
-                data.get("time", ""),
-                data.get("name", ""),
-                message.text,
-                datetime.now().isoformat(),
-            ),
-        )
-        await db.commit()
+    conn = await asyncpg.connect(DATABASE_URL)
+    await conn.execute(
+        "INSERT INTO appointments (user_id, username, service, date, time, name, phone, created_at) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        message.from_user.id,
+        message.from_user.username,
+        data.get("service", ""),
+        data.get("date", ""),
+        data.get("time", ""),
+        data.get("name", ""),
+        message.text,
+        datetime.now().isoformat(),
+    )
+    await conn.close()
     await state.clear()
     await message.answer(
         f"✅ Записала!\nУслуга: {data.get('service', '')}\nДата: {data.get('date', '')}\n"
@@ -227,34 +221,32 @@ async def choose_phone(message: Message, state: FSMContext):
 
 @dp.message(F.text == "📅 Мои записи")
 async def my(message: Message):
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute(
-            "SELECT id, service, date, time FROM appointments WHERE user_id=? ORDER BY date, time",
-            (message.from_user.id,),
-        )
-        rows = await cur.fetchall()
+    conn = await asyncpg.connect(DATABASE_URL)
+    rows = await conn.fetch(
+        "SELECT id, service, date, time FROM appointments WHERE user_id=$1 ORDER BY date, time",
+        message.from_user.id,
+    )
+    await conn.close()
     if not rows:
         await message.answer("У тебя пока нет записей.", reply_markup=main_menu_kb())
         return
-    for appt_id, service, date, time in rows:
+    for row in rows:
         kb = InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="❌ Отменить запись", callback_data=f"mycancel|{appt_id}")]
-            ]
+            inline_keyboard=[[InlineKeyboardButton(text="❌ Отменить запись", callback_data=f"mycancel|{row['id']}")]]
         )
-        await message.answer(f"• {service} — {date} в {time}", reply_markup=kb)
+        await message.answer(f"• {row['service']} — {row['date']} в {row['time']}", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("mycancel|"))
 async def mycancel(callback: CallbackQuery):
     appt_id = int(callback.data.split("|")[1])
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute("SELECT user_id FROM appointments WHERE id=?", (appt_id,))
-        row = await cur.fetchone()
-        if not row or row[0] != callback.from_user.id:
-            await callback.answer("Эта запись не твоя.", show_alert=True)
-            return
-        await db.execute("DELETE FROM appointments WHERE id=?", (appt_id,))
-        await db.commit()
+    conn = await asyncpg.connect(DATABASE_URL)
+    row = await conn.fetchrow("SELECT user_id FROM appointments WHERE id=$1", appt_id)
+    if not row or row["user_id"] != callback.from_user.id:
+        await conn.close()
+        await callback.answer("Эта запись не твоя.", show_alert=True)
+        return
+    await conn.execute("DELETE FROM appointments WHERE id=$1", appt_id)
+    await conn.close()
     await callback.message.edit_text("❌ Запись отменена.")
     await callback.answer()
 
@@ -263,16 +255,15 @@ async def admin(message: Message):
     if message.from_user.id not in ADMIN_IDS:
         await message.answer("Нет доступа.")
         return
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute(
-            "SELECT id, service, date, time, name, phone, username FROM appointments ORDER BY date, time"
-        )
-        rows = await cur.fetchall()
+    conn = await asyncpg.connect(DATABASE_URL)
+    rows = await conn.fetch("SELECT id, service, date, time, name, phone, username FROM appointments ORDER BY date, time")
+    await conn.close()
     if not rows:
         await message.answer("Записей нет.")
         return
     text = "Все записи:\n" + "\n".join(
-        f"#{i} {s} — {d} {t} — {n} ({p}, @{u})" for i, s, d, t, n, p, u in rows
+        f"#{r['id']} {r['service']} — {r['date']} {r['time']} — {r['name']} ({r['phone']}, @{r['username']})"
+        for r in rows
     )
     await message.answer(text)
 
