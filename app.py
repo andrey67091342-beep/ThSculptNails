@@ -14,7 +14,8 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardMarkup,
     InlineKeyboardButton,
-    ReplyKeyboardRemove,
+    ReplyKeyboardMarkup,
+    KeyboardButton,
 )
 
 load_dotenv()
@@ -26,7 +27,6 @@ dp = Dispatcher()
 
 DB = "nail_bot.db"
 
-# Твои реальные услуги и цены
 SERVICES = {
     "Снятие покрытия": 350,
     "Маникюр стандартный": 500,
@@ -38,7 +38,6 @@ SERVICES = {
     "Наращивание 5+": 1500,
 }
 
-# Твоё расписание на декабрь
 SCHEDULE = {
     "10.12.2026": ["17:00"],
     "11.12.2026": ["17:00"],
@@ -77,6 +76,10 @@ PRICE_TEXT = (
     "• френч — +200₽ (менее чем на 10 пальцах — в подарок 🎁)"
 )
 
+# Если хочешь поменять текст для кнопок "Как добраться" и "Правила" — правь здесь
+ADDRESS_TEXT = "📍 Адрес и схема проезда:\n(впиши сюда свой адрес)"
+RULES_TEXT = "ℹ️ Правила и гарантия:\n(впиши сюда текст правил)"
+
 class Booking(StatesGroup):
     date = State()
     time = State()
@@ -100,19 +103,25 @@ async def init_db():
         """)
         await db.commit()
 
+def main_menu_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="💅 Записаться")],
+            [KeyboardButton(text="📋 Прайс и Услуги"), KeyboardButton(text="📅 Мои записи")],
+            [KeyboardButton(text="📍 Как добраться"), KeyboardButton(text="ℹ️ Правила и гарантия")],
+        ],
+        resize_keyboard=True,
+    )
+
 def service_kb():
     buttons = []
     for name, price in SERVICES.items():
-        buttons.append([
-            InlineKeyboardButton(text=f"{name} — {price} ₽", callback_data=f"svc|{name}")
-        ])
+        buttons.append([InlineKeyboardButton(text=f"{name} — {price} ₽", callback_data=f"svc|{name}")])
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def date_kb():
-    buttons = []
-    for d in SCHEDULE.keys():
-        buttons.append([InlineKeyboardButton(text=d, callback_data=f"date|{d}")])
+    buttons = [[InlineKeyboardButton(text=d, callback_data=f"date|{d}")] for d in SCHEDULE.keys()]
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -130,21 +139,23 @@ def time_kb(date_str):
 @dp.message(CommandStart())
 async def start(message: Message):
     await message.answer(
-        "Привет! Это бот записи на ногти 💅\n\n"
-        "Команды:\n"
-        "/book — записаться\n"
-        "/price — прайс\n"
-        "/my — мои записи\n"
-        "/admin — админ-панель",
-        reply_markup=ReplyKeyboardRemove(),
+        "Привет! Это бот записи на ногти 💅\nВыбери нужный раздел внизу:",
+        reply_markup=main_menu_kb(),
     )
-    await message.answer(PRICE_TEXT)
 
-@dp.message(Command("price"))
-async def price(message: Message):
-    await message.answer(PRICE_TEXT)
+@dp.message(F.text == "📋 Прайс и Услуги")
+async def price_btn(message: Message):
+    await message.answer(PRICE_TEXT, reply_markup=main_menu_kb())
 
-@dp.message(Command("book"))
+@dp.message(F.text == "📍 Как добраться")
+async def address_btn(message: Message):
+    await message.answer(ADDRESS_TEXT, reply_markup=main_menu_kb())
+
+@dp.message(F.text == "ℹ️ Правила и гарантия")
+async def rules_btn(message: Message):
+    await message.answer(RULES_TEXT, reply_markup=main_menu_kb())
+
+@dp.message(F.text == "💅 Записаться")
 async def book(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("Выбери услугу:", reply_markup=service_kb())
@@ -169,10 +180,7 @@ async def choose_date(callback: CallbackQuery, state: FSMContext):
 async def choose_time(callback: CallbackQuery, state: FSMContext):
     _, d, t = callback.data.split("|")
     async with aiosqlite.connect(DB) as db:
-        cur = await db.execute(
-            "SELECT 1 FROM appointments WHERE date=? AND time=?",
-            (d, t),
-        )
+        cur = await db.execute("SELECT 1 FROM appointments WHERE date=? AND time=?", (d, t))
         if await cur.fetchone():
             await callback.answer("Это время уже занято!", show_alert=True)
             return
@@ -214,12 +222,12 @@ async def choose_phone(message: Message, state: FSMContext):
         await db.commit()
     await state.clear()
     await message.answer(
-        f"✅ Записала!\nУслуга: {data.get('service', '')}\n"
-        f"Дата: {data.get('date', '')}\nВремя: {data.get('time', '')}\n"
-        f"Имя: {data.get('name', '')}\nТелефон: {message.text}"
+        f"✅ Записала!\nУслуга: {data.get('service', '')}\nДата: {data.get('date', '')}\n"
+        f"Время: {data.get('time', '')}\nИмя: {data.get('name', '')}\nТелефон: {message.text}",
+        reply_markup=main_menu_kb(),
     )
 
-@dp.message(Command("my"))
+@dp.message(F.text == "📅 Мои записи")
 async def my(message: Message):
     async with aiosqlite.connect(DB) as db:
         cur = await db.execute(
@@ -228,18 +236,13 @@ async def my(message: Message):
         )
         rows = await cur.fetchall()
     if not rows:
-        await message.answer("У тебя пока нет записей.")
+        await message.answer("У тебя пока нет записей.", reply_markup=main_menu_kb())
         return
     for appt_id, service, date, time in rows:
         kb = InlineKeyboardMarkup(
-            inline_keyboard=[[
-                InlineKeyboardButton(text="❌ Отменить запись", callback_data=f"mycancel|{appt_id}")
-            ]]
+            inline_keyboard=[[InlineKeyboardButton(text="❌ Отменить запись", callback_data=f"mycancel|{appt_id}")]]
         )
-        await message.answer(
-            f"• {service} — {date} в {time}",
-            reply_markup=kb,
-        )
+        await message.answer(f"• {service} — {date} в {time}", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("mycancel|"))
 async def mycancel(callback: CallbackQuery):
