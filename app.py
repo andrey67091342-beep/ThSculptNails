@@ -16,6 +16,7 @@ from aiogram.types import (
     InlineKeyboardButton,
     ReplyKeyboardMarkup,
     KeyboardButton,
+    WebAppInfo,
 )
 
 load_dotenv()
@@ -76,13 +77,6 @@ PRICE_TEXT = (
     "• френч — +200 ₽ (менее чем на 10 пальцах — в подарок)"
 )
 
-PHOTOS_TEXT = (
-    "📸 Фото работ\n\n"
-    "Красивые и аккуратные ноготочки, которые я делаю, "
-    "можно увидеть в мини-приложении (скоро).\n\n"
-    "Следи за обновлениями ✨"
-)
-
 class Booking(StatesGroup):
     date = State()
     time = State()
@@ -111,7 +105,14 @@ def main_menu_kb():
         keyboard=[
             [KeyboardButton(text="💅 Записаться")],
             [KeyboardButton(text="📋 Прайс и Услуги"), KeyboardButton(text="📅 Мои записи")],
-            [KeyboardButton(text="📸 Фото работ")],
+            [
+                KeyboardButton(
+                    text="📸 Фото работ",
+                    web_app=WebAppInfo(
+                        url="https://andrey67091342-beep.github.io/ThSculptNails/"
+                    ),
+                )
+            ],
         ],
         resize_keyboard=True,
     )
@@ -119,7 +120,9 @@ def main_menu_kb():
 def service_kb():
     buttons = []
     for name, price in SERVICES.items():
-        buttons.append([InlineKeyboardButton(text=f"{name} — {price} ₽", callback_data=f"svc|{name}")])
+        buttons.append(
+            [InlineKeyboardButton(text=f"{name} — {price} ₽", callback_data=f"svc|{name}")]
+        )
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -149,10 +152,6 @@ async def start(message: Message):
 @dp.message(F.text == "📋 Прайс и Услуги")
 async def price_btn(message: Message):
     await message.answer(PRICE_TEXT, reply_markup=main_menu_kb())
-
-@dp.message(F.text == "📸 Фото работ")
-async def photos_btn(message: Message):
-    await message.answer(PHOTOS_TEXT, reply_markup=main_menu_kb())
 
 @dp.message(F.text == "💅 Записаться")
 async def book(message: Message, state: FSMContext):
@@ -239,7 +238,9 @@ async def my(message: Message):
         return
     for appt_id, service, date, time in rows:
         kb = InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text="❌ Отменить запись", callback_data=f"mycancel|{appt_id}")]]
+            inline_keyboard=[
+                [InlineKeyboardButton(text="❌ Отменить запись", callback_data=f"mycancel|{appt_id}")]
+            ]
         )
         await message.answer(f"• {service} — {date} в {time}", reply_markup=kb)
 
