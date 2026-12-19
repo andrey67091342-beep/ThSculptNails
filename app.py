@@ -76,8 +76,6 @@ PRICE_TEXT = (
     "• френч — +200₽ (менее чем на 10 пальцах — в подарок 🎁)"
 )
 
-RULES_TEXT = "ℹ️ Правила и гарантия:\n(впиши сюда текст правил)"
-
 class Booking(StatesGroup):
     date = State()
     time = State()
@@ -106,7 +104,6 @@ def main_menu_kb():
         keyboard=[
             [KeyboardButton(text="💅 Записаться")],
             [KeyboardButton(text="📋 Прайс и Услуги"), KeyboardButton(text="📅 Мои записи")],
-            [KeyboardButton(text="ℹ️ Правила и гарантия")],
         ],
         resize_keyboard=True,
     )
@@ -144,10 +141,6 @@ async def start(message: Message):
 @dp.message(F.text == "📋 Прайс и Услуги")
 async def price_btn(message: Message):
     await message.answer(PRICE_TEXT, reply_markup=main_menu_kb())
-
-@dp.message(F.text == "ℹ️ Правила и гарантия")
-async def rules_btn(message: Message):
-    await message.answer(RULES_TEXT, reply_markup=main_menu_kb())
 
 @dp.message(F.text == "💅 Записаться")
 async def book(message: Message, state: FSMContext):
