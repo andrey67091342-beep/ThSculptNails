@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ThSculptNails</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #fff;
+      color: #222;
+      margin: 0;
+      padding: 16px;
+    }
+    h1 { font-size: 22px; margin: 0 0 8px; }
+    h2 { font-size: 16px; margin: 20px 0 8px; color: #555; }
+    .card {
+      border: 1px solid #eee;
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 10px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    }
+    .price { font-weight: bold; float: right; }
+    .gallery {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .gallery img {
+      width: 100%;
+      border-radius: 12px;
+      display: block;
+    }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 14px;
+      margin-top: 16px;
+      border: none;
+      border-radius: 12px;
+      background: #2ea6ff;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <h1>ThSculptNails 💅</h1>
+  <p>Фото работ и прайс</p>
+
+  <h2>Прайс</h2>
+  <div class="card">Снятие покрытия <span class="price">350 ₽</span></div>
+  <div class="card">Маникюр стандартный <span class="price">500 ₽</span></div>
+  <div class="card">Маникюр с зачисткой <span class="price">600 ₽</span></div>
+  <div class="card">Покрытие (коротк./средн.) <span class="price">750 ₽</span></div>
+  <div class="card">Покрытие (большая длина) <span class="price">800 ₽</span></div>
+  <div class="card">Наращивание 1–2 <span class="price">950 ₽</span></div>
+  <div class="card">Наращивание 3–4 <span class="price">1100 ₽</span></div>
+  <div class="card">Наращивание 5+ <span class="price">1500 ₽</span></div>
+
+  <h2>Фото работ</h2>
+  <div class="gallery">
+    <img src="Фото/photo_2026-12-19_22-09-49.jpg" alt="работа 1">
+    <img src="Фото/photo_2026-12-19_22-10-02.jpg" alt="работа 2">
+    <img src="Фото/photo_2026-12-19_22-10-07.jpg" alt="работа 3">
+    <img src="Фото/photo_2026-12-19_22-10-11.jpg" alt="работа 4">
+    <img src="Фото/photo_2026-12-19_22-10-15.jpg" alt="работа 5">
+    <img src="Фото/photo_2026-12-19_22-10-19.jpg" alt="работа 6">
+    <img src="Фото/photo_2026-12-19_22-10-25.jpg" alt="работа 7">
+    <img src="Фото/photo_2026-12-19_22-10-30.jpg" alt="работа 8">
+    <img src="Фото/photo_2026-12-19_22-10-35.jpg" alt="работа 9">
+    <img src="Фото/photo_2026-12-19_22-10-40.jpg" alt="работа 10">
+  </div>
+
+  <button class="btn" onclick="tg.close()">Закрыть</button>
+
+  <script>
+    const tg = window.Telegram.WebApp;
+    tg.ready();
+    tg.expand();
+  </script>
+</body>
+</html>
