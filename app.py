@@ -76,8 +76,6 @@ PRICE_TEXT = (
     "• френч — +200₽ (менее чем на 10 пальцах — в подарок 🎁)"
 )
 
-# Если хочешь поменять текст для кнопок "Как добраться" и "Правила" — правь здесь
-ADDRESS_TEXT = "📍 Адрес и схема проезда:\n(впиши сюда свой адрес)"
 RULES_TEXT = "ℹ️ Правила и гарантия:\n(впиши сюда текст правил)"
 
 class Booking(StatesGroup):
@@ -108,7 +106,7 @@ def main_menu_kb():
         keyboard=[
             [KeyboardButton(text="💅 Записаться")],
             [KeyboardButton(text="📋 Прайс и Услуги"), KeyboardButton(text="📅 Мои записи")],
-            [KeyboardButton(text="📍 Как добраться"), KeyboardButton(text="ℹ️ Правила и гарантия")],
+            [KeyboardButton(text="ℹ️ Правила и гарантия")],
         ],
         resize_keyboard=True,
     )
@@ -146,10 +144,6 @@ async def start(message: Message):
 @dp.message(F.text == "📋 Прайс и Услуги")
 async def price_btn(message: Message):
     await message.answer(PRICE_TEXT, reply_markup=main_menu_kb())
-
-@dp.message(F.text == "📍 Как добраться")
-async def address_btn(message: Message):
-    await message.answer(ADDRESS_TEXT, reply_markup=main_menu_kb())
 
 @dp.message(F.text == "ℹ️ Правила и гарантия")
 async def rules_btn(message: Message):
