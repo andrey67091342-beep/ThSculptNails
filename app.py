@@ -76,6 +76,13 @@ PRICE_TEXT = (
     "• френч — +200 ₽ (менее чем на 10 пальцах — в подарок)"
 )
 
+PHOTOS_TEXT = (
+    "📸 Фото работ\n\n"
+    "Красивые и аккуратные ноготочки, которые я делаю, "
+    "можно увидеть в мини-приложении (скоро).\n\n"
+    "Следи за обновлениями ✨"
+)
+
 class Booking(StatesGroup):
     date = State()
     time = State()
@@ -104,6 +111,7 @@ def main_menu_kb():
         keyboard=[
             [KeyboardButton(text="💅 Записаться")],
             [KeyboardButton(text="📋 Прайс и Услуги"), KeyboardButton(text="📅 Мои записи")],
+            [KeyboardButton(text="📸 Фото работ")],
         ],
         resize_keyboard=True,
     )
@@ -141,6 +149,10 @@ async def start(message: Message):
 @dp.message(F.text == "📋 Прайс и Услуги")
 async def price_btn(message: Message):
     await message.answer(PRICE_TEXT, reply_markup=main_menu_kb())
+
+@dp.message(F.text == "📸 Фото работ")
+async def photos_btn(message: Message):
+    await message.answer(PHOTOS_TEXT, reply_markup=main_menu_kb())
 
 @dp.message(F.text == "💅 Записаться")
 async def book(message: Message, state: FSMContext):
