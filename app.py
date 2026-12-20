@@ -100,6 +100,38 @@ async def init_db():
         """)
         await db.commit()
 
+async def notify_admins_new(appt):
+    text = (
+        "🆕 НОВАЯ ЗАПИСЬ\n\n"
+        f"Услуга: {appt['service']}\n"
+        f"Дата: {appt['date']}\n"
+        f"Время: {appt['time']}\n"
+        f"Имя: {appt['name']}\n"
+        f"Телефон: {appt['phone']}\n"
+        f"Telegram: @{appt['username'] or '—'}"
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            await bot.send_message(admin_id, text)
+        except Exception:
+            pass
+
+async def notify_admins_cancel(appt):
+    text = (
+        "❌ ОТМЕНА ЗАПИСИ\n\n"
+        f"Услуга: {appt['service']}\n"
+        f"Дата: {appt['date']}\n"
+        f"Время: {appt['time']}\n"
+        f"Имя: {appt['name']}\n"
+        f"Телефон: {appt['phone']}\n"
+        f"Telegram: @{appt['username'] or '—'}"
+    )
+    for admin_id in ADMIN_IDS:
+        try:
+            await bot.send_message(admin_id, text)
+        except Exception:
+            pass
+
 def main_menu_kb():
     return ReplyKeyboardMarkup(
         keyboard=[
@@ -198,6 +230,14 @@ async def choose_name(message: Message, state: FSMContext):
 @dp.message(Booking.phone)
 async def choose_phone(message: Message, state: FSMContext):
     data = await state.get_data()
+    appt = {
+        "service": data.get("service", ""),
+        "date": data.get("date", ""),
+        "time": data.get("time", ""),
+        "name": data.get("name", ""),
+        "phone": message.text,
+        "username": message.from_user.username,
+    }
     async with aiosqlite.connect(DB) as db:
         await db.execute(
             "INSERT INTO appointments (user_id, username, service, date, time, name, phone, created_at) "
@@ -205,21 +245,22 @@ async def choose_phone(message: Message, state: FSMContext):
             (
                 message.from_user.id,
                 message.from_user.username,
-                data.get("service", ""),
-                data.get("date", ""),
-                data.get("time", ""),
-                data.get("name", ""),
-                message.text,
+                appt["service"],
+                appt["date"],
+                appt["time"],
+                appt["name"],
+                appt["phone"],
                 datetime.now().isoformat(),
             ),
         )
         await db.commit()
     await state.clear()
     await message.answer(
-        f"✅ Записала!\nУслуга: {data.get('service', '')}\nДата: {data.get('date', '')}\n"
-        f"Время: {data.get('time', '')}\nИмя: {data.get('name', '')}\nТелефон: {message.text}",
+        f"✅ Записала!\nУслуга: {appt['service']}\nДата: {appt['date']}\n"
+        f"Время: {appt['time']}\nИмя: {appt['name']}\nТелефон: {appt['phone']}",
         reply_markup=main_menu_kb(),
     )
+    await notify_admins_new(appt)
 
 @dp.message(F.text == "📅 Мои записи")
 async def my(message: Message):
@@ -242,15 +283,27 @@ async def my(message: Message):
 async def mycancel(callback: CallbackQuery):
     appt_id = int(callback.data.split("|")[1])
     async with aiosqlite.connect(DB) as db:
-        cur = await db.execute("SELECT user_id FROM appointments WHERE id=?", (appt_id,))
+        cur = await db.execute(
+            "SELECT user_id, username, service, date, time, name, phone FROM appointments WHERE id=?",
+            (appt_id,),
+        )
         row = await cur.fetchone()
         if not row or row[0] != callback.from_user.id:
             await callback.answer("Эта запись не твоя.", show_alert=True)
             return
+        appt = {
+            "username": row[1],
+            "service": row[2],
+            "date": row[3],
+            "time": row[4],
+            "name": row[5],
+            "phone": row[6],
+        }
         await db.execute("DELETE FROM appointments WHERE id=?", (appt_id,))
         await db.commit()
     await callback.message.edit_text("❌ Запись отменена.")
     await callback.answer()
+    await notify_admins_cancel(appt)
 
 @dp.message(Command("admin"))
 async def admin(message: Message):
