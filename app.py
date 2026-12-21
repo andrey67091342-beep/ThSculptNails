@@ -1,7 +1,7 @@
 import asyncio
 import os
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 import aiosqlite
 from flask import Flask
@@ -27,6 +27,7 @@ bot = Bot(BOT_TOKEN)
 dp = Dispatcher()
 
 DB = "nail_bot.db"
+MSK = timezone(timedelta(hours=3))
 
 SERVICES = {
     "Снятие покрытия": 350,
@@ -64,6 +65,21 @@ SCHEDULE_JAN = {
     "30.01.2027": ["9:00", "14:00", "17:00"],
     "31.01.2027": ["14:00", "17:00"],
 }
+
+REMIND_DAY_TEXT = (
+    "🔒 Секретное сообщение для тебя\n\n"
+    "Расшифровка: «Завтра твой визит».\n"
+    "Детали: {service}\n"
+    "Когда: {date} в {time}\n\n"
+    "До встречи 💅"
+)
+
+REMIND_21_TEXT = (
+    "🔒 Секретное сообщение для тебя\n\n"
+    "Расшифровка: «Пора обновить ноготочки».\n"
+    "Срок годности покрытия подходит к концу.\n\n"
+    "/book — записаться"
+)
 
 def get_schedule(month_key):
     return SCHEDULE_DEC if month_key == "dec" else SCHEDULE_JAN
@@ -121,10 +137,18 @@ async def init_db():
                 time TEXT,
                 name TEXT,
                 phone TEXT,
-                created_at TEXT
+                created_at TEXT,
+                reminded INTEGER DEFAULT 0,
+                reminded_day INTEGER DEFAULT 0
             )
         """)
         await db.commit()
+        for col in ("reminded", "reminded_day"):
+            try:
+                await db.execute(f"ALTER TABLE appointments ADD COLUMN {col} INTEGER DEFAULT 0")
+                await db.commit()
+            except Exception:
+                pass
 
 async def get_free_times(date_str):
     async with aiosqlite.connect(DB) as db:
@@ -255,6 +279,11 @@ async def start(message: Message):
         reply_markup=main_menu_kb(),
     )
 
+@dp.message(Command("book"))
+async def book_cmd(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer("Выбери услугу:", reply_markup=service_kb())
+
 @dp.message(F.text == "Прайс и Услуги")
 async def price_btn(message: Message):
     await message.answer(PRICE_TEXT, reply_markup=main_menu_kb())
@@ -312,7 +341,6 @@ async def choose_design(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(f"{final_service}\n\nВыбери дату:", reply_markup=date_kb("dec", "date"))
     await callback.answer()
 
-# Переключение месяца (запись)
 @dp.callback_query(F.data == "datemonth|jan")
 async def switch_month_jan(callback: CallbackQuery):
     await callback.message.edit_text("Выбери дату (январь):", reply_markup=date_kb("jan", "date"))
@@ -323,7 +351,6 @@ async def switch_month_dec(callback: CallbackQuery):
     await callback.message.edit_text("Выбери дату (декабрь):", reply_markup=date_kb("dec", "date"))
     await callback.answer()
 
-# Переключение месяца (перенос)
 @dp.callback_query(F.data == "rdatemonth|jan")
 async def switch_month_jan_r(callback: CallbackQuery):
     await callback.message.edit_text("Выбери новую дату (январь):", reply_markup=date_kb("jan", "rdate"))
@@ -537,7 +564,10 @@ async def resched_time(callback: CallbackQuery, state: FSMContext):
             await callback.answer("Запись не найдена.", show_alert=True)
             return
         old_date, old_time = row[3], row[4]
-        await db.execute("UPDATE appointments SET date=?, time=? WHERE id=?", (d, t, appt_id))
+        await db.execute(
+            "UPDATE appointments SET date=?, time=?, reminded_day=0 WHERE id=?",
+            (d, t, appt_id),
+        )
         await db.commit()
     appt = {
         "service": row[2],
@@ -575,8 +605,69 @@ async def admin(message: Message):
     )
     await message.answer(text)
 
+# --- Напоминания ---
+
+async def reminder_loop():
+    while True:
+        try:
+            now_msk = datetime.now(MSK)
+            if 11 <= now_msk.hour <= 20:
+                now_utc = datetime.now()
+                target_day = now_utc + timedelta(hours=24)
+
+                async with aiosqlite.connect(DB) as db:
+                    # 1) за день до визита
+                    cur = await db.execute(
+                        "SELECT id, user_id, service, date, time FROM appointments WHERE reminded_day=0"
+                    )
+                    rows = await cur.fetchall()
+                    for appt_id, user_id, service, date_str, time_str in rows:
+                        try:
+                            dt = parse_dt(date_str, time_str)
+                        except Exception:
+                            continue
+                        delta = dt - now_utc
+                        if timedelta(hours=20) <= delta <= timedelta(hours=28):
+                            text = REMIND_DAY_TEXT.format(
+                                service=service, date=date_str, time=time_str
+                            )
+                            try:
+                                await bot.send_message(user_id, text)
+                            except Exception:
+                                pass
+                            await db.execute(
+                                "UPDATE appointments SET reminded_day=1 WHERE id=?",
+                                (appt_id,),
+                            )
+
+                    # 2) через 21 день после визита
+                    cutoff = now_utc - timedelta(days=21)
+                    cur = await db.execute(
+                        "SELECT id, user_id, date, time FROM appointments WHERE reminded=0"
+                    )
+                    rows = await cur.fetchall()
+                    for appt_id, user_id, date_str, time_str in rows:
+                        try:
+                            dt = parse_dt(date_str, time_str)
+                        except Exception:
+                            continue
+                        if dt <= cutoff:
+                            try:
+                                await bot.send_message(user_id, REMIND_21_TEXT)
+                            except Exception:
+                                pass
+                            await db.execute(
+                                "UPDATE appointments SET reminded=1 WHERE id=?",
+                                (appt_id,),
+                            )
+                    await db.commit()
+        except Exception:
+            pass
+        await asyncio.sleep(3600)
+
 async def run_bot():
     await init_db()
+    asyncio.create_task(reminder_loop())
     await dp.start_polling(bot)
 
 app = Flask(__name__)
