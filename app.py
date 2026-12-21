@@ -587,6 +587,8 @@ async def resched_time(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     await notify_admins_reschedule(appt, old_date, old_time)
 
+# --- Админка ---
+
 @dp.message(Command("admin"))
 async def admin(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -600,10 +602,66 @@ async def admin(message: Message):
     if not rows:
         await message.answer("Записей нет.")
         return
-    text = "Все записи:\n" + "\n".join(
-        f"#{i} {s} — {d} {t} — {n} ({p}, @{u})" for i, s, d, t, n, p, u in rows
+
+    for appt_id, service, date_str, time_str, name, phone, username in rows:
+        kb = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="Отменить запись", callback_data=f"admincancel|{appt_id}")]
+            ]
+        )
+        await message.answer(
+            f"#{appt_id} {service}\n"
+            f"Дата: {date_str} {time_str}\n"
+            f"Имя: {name}\n"
+            f"Телефон: {phone}\n"
+            f"Telegram: @{username or '—'}",
+            reply_markup=kb,
+        )
+
+@dp.callback_query(F.data.startswith("admincancel|"))
+async def admincancel(callback: CallbackQuery):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Нет доступа.", show_alert=True)
+        return
+    appt_id = int(callback.data.split("|")[1])
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute(
+            "SELECT user_id, username, service, date, time, name, phone FROM appointments WHERE id=?",
+            (appt_id,),
+        )
+        row = await cur.fetchone()
+        if not row:
+            await callback.answer("Запись не найдена.", show_alert=True)
+            return
+        appt = {
+            "user_id": row[0],
+            "username": row[1],
+            "service": row[2],
+            "date": row[3],
+            "time": row[4],
+            "name": row[5],
+            "phone": row[6],
+        }
+        await db.execute("DELETE FROM appointments WHERE id=?", (appt_id,))
+        await db.commit()
+    await callback.message.edit_text(
+        f"Запись #{appt_id} отменена администратором.\n\n"
+        f"Услуга: {appt['service']}\n"
+        f"Дата: {appt['date']} {appt['time']}\n"
+        f"Имя: {appt['name']}\n"
+        f"Телефон: {appt['phone']}"
     )
-    await message.answer(text)
+    await callback.answer()
+    try:
+        await bot.send_message(
+            appt["user_id"],
+            f"Твоя запись отменена.\n\n"
+            f"Услуга: {appt['service']}\n"
+            f"Дата: {appt['date']} {appt['time']}\n\n"
+            f"Если хочешь записаться заново — /book",
+        )
+    except Exception:
+        pass
 
 # --- Напоминания ---
 
@@ -613,10 +671,8 @@ async def reminder_loop():
             now_msk = datetime.now(MSK)
             if 11 <= now_msk.hour <= 20:
                 now_utc = datetime.now()
-                target_day = now_utc + timedelta(hours=24)
 
                 async with aiosqlite.connect(DB) as db:
-                    # 1) за день до визита
                     cur = await db.execute(
                         "SELECT id, user_id, service, date, time FROM appointments WHERE reminded_day=0"
                     )
@@ -640,7 +696,6 @@ async def reminder_loop():
                                 (appt_id,),
                             )
 
-                    # 2) через 21 день после визита
                     cutoff = now_utc - timedelta(days=21)
                     cur = await db.execute(
                         "SELECT id, user_id, date, time FROM appointments WHERE reminded=0"
