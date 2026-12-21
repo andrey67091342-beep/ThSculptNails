@@ -39,28 +39,10 @@ SERVICES = {
     "Наращивание 5+": None,
 }
 
-LONG_NAIL_OPTIONS = {
-    5: 1500,
-    6: 1600,
-    7: 1700,
-    8: 1800,
-    9: 1900,
-}
+LONG_NAIL_OPTIONS = {5: 1500, 6: 1600, 7: 1700, 8: 1800, 9: 1900}
+DESIGN_OPTIONS = {"Лёгкий дизайн": 150, "Сложный дизайн": 300, "Френч": 200}
 
-DESIGN_OPTIONS = {
-    "Лёгкий дизайн": 150,
-    "Сложный дизайн": 300,
-    "Френч": 200,
-}
-
-SCHEDULE = {
-    "10.12.2026": ["17:00"],
-    "11.12.2026": ["17:00"],
-    "13.12.2026": ["11:00"],
-    "14.12.2026": ["11:00"],
-    "16.12.2026": ["17:00", "21:00"],
-    "17.12.2026": ["17:00", "21:00"],
-    "20.12.2026": ["17:00", "21:00"],
+SCHEDULE_DEC = {
     "21.12.2026": ["11:00", "11:30", "18:00"],
     "25.12.2026": ["17:00", "21:00"],
     "26.12.2026": ["17:00", "21:00"],
@@ -68,6 +50,23 @@ SCHEDULE = {
     "30.12.2026": ["17:00"],
     "31.12.2026": ["12:00"],
 }
+SCHEDULE_JAN = {
+    "10.01.2027": ["9:00", "12:00", "17:00"],
+    "11.01.2027": ["17:00"],
+    "14.01.2027": ["17:00", "21:00"],
+    "15.01.2027": ["17:00"],
+    "18.01.2027": ["17:00", "21:00"],
+    "19.01.2027": ["17:00"],
+    "22.01.2027": ["17:00", "21:00"],
+    "23.01.2027": ["9:00", "12:00"],
+    "26.01.2027": ["17:00"],
+    "27.01.2027": ["17:00", "21:00"],
+    "30.01.2027": ["9:00", "14:00", "17:00"],
+    "31.01.2027": ["14:00", "17:00"],
+}
+
+def get_schedule(month_key):
+    return SCHEDULE_DEC if month_key == "dec" else SCHEDULE_JAN
 
 PRICE_TEXT = (
     "ПРАЙС-ЛИСТ\n"
@@ -129,12 +128,10 @@ async def init_db():
 
 async def get_free_times(date_str):
     async with aiosqlite.connect(DB) as db:
-        cur = await db.execute(
-            "SELECT time FROM appointments WHERE date=?",
-            (date_str,),
-        )
+        cur = await db.execute("SELECT time FROM appointments WHERE date=?", (date_str,))
         booked = {row[0] for row in await cur.fetchall()}
-    return [t for t in SCHEDULE.get(date_str, []) if t not in booked]
+    all_times = SCHEDULE_DEC.get(date_str) or SCHEDULE_JAN.get(date_str) or []
+    return [t for t in all_times if t not in booked]
 
 async def notify_admins_new(appt):
     text = (
@@ -202,10 +199,7 @@ def main_menu_kb():
 def service_kb():
     buttons = []
     for name, price in SERVICES.items():
-        if price is None:
-            label = f"{name} — от 1500 ₽"
-        else:
-            label = f"{name} — {price} ₽"
+        label = f"{name} — от 1500 ₽" if price is None else f"{name} — {price} ₽"
         buttons.append([InlineKeyboardButton(text=label, callback_data=f"svc|{name}")])
     buttons.append([InlineKeyboardButton(text="Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -214,33 +208,30 @@ def long_size_kb():
     items = list(LONG_NAIL_OPTIONS.items())
     buttons = []
     for i in range(0, len(items), 2):
-        row = []
-        for size, price in items[i:i+2]:
-            row.append(
-                InlineKeyboardButton(
-                    text=f"{size} — {price} ₽",
-                    callback_data=f"lsize|{size}",
-                )
-            )
+        row = [
+            InlineKeyboardButton(text=f"{size} — {price} ₽", callback_data=f"lsize|{size}")
+            for size, price in items[i:i+2]
+        ]
         buttons.append(row)
     buttons.append([InlineKeyboardButton(text="Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def design_kb():
-    buttons = []
-    for name, price in DESIGN_OPTIONS.items():
-        buttons.append([
-            InlineKeyboardButton(
-                text=f"{name} — +{price} ₽",
-                callback_data=f"design|{name}",
-            )
-        ])
+    buttons = [
+        [InlineKeyboardButton(text=f"{name} — +{price} ₽", callback_data=f"design|{name}")]
+        for name, price in DESIGN_OPTIONS.items()
+    ]
     buttons.append([InlineKeyboardButton(text="Без дизайна", callback_data="design|none")])
     buttons.append([InlineKeyboardButton(text="Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def date_kb(prefix="date"):
-    buttons = [[InlineKeyboardButton(text=d, callback_data=f"{prefix}|{d}")] for d in SCHEDULE.keys()]
+def date_kb(month_key="dec", prefix="date"):
+    schedule = get_schedule(month_key)
+    buttons = [[InlineKeyboardButton(text=d, callback_data=f"{prefix}|{d}")] for d in schedule.keys()]
+    if month_key == "dec":
+        buttons.append([InlineKeyboardButton(text="Январь 2027 →", callback_data=f"{prefix}month|jan")])
+    else:
+        buttons.append([InlineKeyboardButton(text="← Декабрь 2026", callback_data=f"{prefix}month|dec")])
     buttons.append([InlineKeyboardButton(text="Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -249,9 +240,10 @@ def time_kb_from_list(times, date_str, prefix="time"):
         return None
     buttons = []
     for i in range(0, len(times), 2):
-        row = []
-        for t in times[i:i+2]:
-            row.append(InlineKeyboardButton(text=t, callback_data=f"{prefix}|{date_str}|{t}"))
+        row = [
+            InlineKeyboardButton(text=t, callback_data=f"{prefix}|{date_str}|{t}")
+            for t in times[i:i+2]
+        ]
         buttons.append(row)
     buttons.append([InlineKeyboardButton(text="Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -278,23 +270,17 @@ async def choose_service(callback: CallbackQuery, state: FSMContext):
     if name == "Наращивание 5+":
         await state.update_data(service="Наращивание 5+")
         await state.set_state(Booking.long_size)
-        await callback.message.edit_text(
-            "Наращивание 5+\n\nВыбери длину:",
-            reply_markup=long_size_kb(),
-        )
+        await callback.message.edit_text("Наращивание 5+\n\nВыбери длину:", reply_markup=long_size_kb())
         await callback.answer()
         return
 
     await state.update_data(service=name)
     if name == "Снятие покрытия":
         await state.set_state(Booking.date)
-        await callback.message.edit_text("Выбери дату:", reply_markup=date_kb("date"))
+        await callback.message.edit_text("Выбери дату:", reply_markup=date_kb("dec", "date"))
     else:
         await state.set_state(Booking.design)
-        await callback.message.edit_text(
-            f"{name}\n\nВыбери дизайн:",
-            reply_markup=design_kb(),
-        )
+        await callback.message.edit_text(f"{name}\n\nВыбери дизайн:", reply_markup=design_kb())
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("lsize|"))
@@ -308,10 +294,7 @@ async def choose_long_size(callback: CallbackQuery, state: FSMContext):
     service = f"Наращивание {size_int} — {price} ₽"
     await state.update_data(service=service)
     await state.set_state(Booking.design)
-    await callback.message.edit_text(
-        f"{service}\n\nВыбери дизайн:",
-        reply_markup=design_kb(),
-    )
+    await callback.message.edit_text(f"{service}\n\nВыбери дизайн:", reply_markup=design_kb())
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("design|"))
@@ -326,10 +309,29 @@ async def choose_design(callback: CallbackQuery, state: FSMContext):
         final_service = f"{base_service} + {name} (+{price} ₽)"
     await state.update_data(service=final_service)
     await state.set_state(Booking.date)
-    await callback.message.edit_text(
-        f"{final_service}\n\nВыбери дату:",
-        reply_markup=date_kb("date"),
-    )
+    await callback.message.edit_text(f"{final_service}\n\nВыбери дату:", reply_markup=date_kb("dec", "date"))
+    await callback.answer()
+
+# Переключение месяца (запись)
+@dp.callback_query(F.data == "datemonth|jan")
+async def switch_month_jan(callback: CallbackQuery):
+    await callback.message.edit_text("Выбери дату (январь):", reply_markup=date_kb("jan", "date"))
+    await callback.answer()
+
+@dp.callback_query(F.data == "datemonth|dec")
+async def switch_month_dec(callback: CallbackQuery):
+    await callback.message.edit_text("Выбери дату (декабрь):", reply_markup=date_kb("dec", "date"))
+    await callback.answer()
+
+# Переключение месяца (перенос)
+@dp.callback_query(F.data == "rdatemonth|jan")
+async def switch_month_jan_r(callback: CallbackQuery):
+    await callback.message.edit_text("Выбери новую дату (январь):", reply_markup=date_kb("jan", "rdate"))
+    await callback.answer()
+
+@dp.callback_query(F.data == "rdatemonth|dec")
+async def switch_month_dec_r(callback: CallbackQuery):
+    await callback.message.edit_text("Выбери новую дату (декабрь):", reply_markup=date_kb("dec", "rdate"))
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("date|"))
@@ -341,10 +343,7 @@ async def choose_date(callback: CallbackQuery, state: FSMContext):
     if not free_times:
         await callback.answer("На эту дату всё занято. Выбери другую.", show_alert=True)
         return
-    await callback.message.edit_text(
-        "Выбери время:",
-        reply_markup=time_kb_from_list(free_times, d, "time"),
-    )
+    await callback.message.edit_text("Выбери время:", reply_markup=time_kb_from_list(free_times, d, "time"))
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("time|"))
@@ -493,7 +492,7 @@ async def resched_start(callback: CallbackQuery, state: FSMContext):
         return
     await state.update_data(appt_id=appt_id)
     await state.set_state(Reschedule.date)
-    await callback.message.edit_text("Выбери новую дату:", reply_markup=date_kb("rdate"))
+    await callback.message.edit_text("Выбери новую дату:", reply_markup=date_kb("dec", "rdate"))
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("rdate|"))
@@ -538,10 +537,7 @@ async def resched_time(callback: CallbackQuery, state: FSMContext):
             await callback.answer("Запись не найдена.", show_alert=True)
             return
         old_date, old_time = row[3], row[4]
-        await db.execute(
-            "UPDATE appointments SET date=?, time=? WHERE id=?",
-            (d, t, appt_id),
-        )
+        await db.execute("UPDATE appointments SET date=?, time=? WHERE id=?", (d, t, appt_id))
         await db.commit()
     appt = {
         "service": row[2],
