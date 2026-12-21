@@ -127,6 +127,15 @@ async def init_db():
         """)
         await db.commit()
 
+async def get_free_times(date_str):
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute(
+            "SELECT time FROM appointments WHERE date=?",
+            (date_str,),
+        )
+        booked = {row[0] for row in await cur.fetchall()}
+    return [t for t in SCHEDULE.get(date_str, []) if t not in booked]
+
 async def notify_admins_new(appt):
     text = (
         "НОВАЯ ЗАПИСЬ\n\n"
@@ -235,8 +244,9 @@ def date_kb(prefix="date"):
     buttons.append([InlineKeyboardButton(text="Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def time_kb(date_str, prefix="time"):
-    times = SCHEDULE.get(date_str, [])
+def time_kb_from_list(times, date_str, prefix="time"):
+    if not times:
+        return None
     buttons = []
     for i in range(0, len(times), 2):
         row = []
@@ -327,7 +337,14 @@ async def choose_date(callback: CallbackQuery, state: FSMContext):
     _, d = callback.data.split("|", 1)
     await state.update_data(date=d)
     await state.set_state(Booking.time)
-    await callback.message.edit_text("Выбери время:", reply_markup=time_kb(d, "time"))
+    free_times = await get_free_times(d)
+    if not free_times:
+        await callback.answer("На эту дату всё занято. Выбери другую.", show_alert=True)
+        return
+    await callback.message.edit_text(
+        "Выбери время:",
+        reply_markup=time_kb_from_list(free_times, d, "time"),
+    )
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("time|"))
@@ -336,7 +353,15 @@ async def choose_time(callback: CallbackQuery, state: FSMContext):
     async with aiosqlite.connect(DB) as db:
         cur = await db.execute("SELECT 1 FROM appointments WHERE date=? AND time=?", (d, t))
         if await cur.fetchone():
-            await callback.answer("Это время уже занято!", show_alert=True)
+            free_times = await get_free_times(d)
+            if not free_times:
+                await callback.message.edit_text("На эту дату всё занято. Выбери другую.")
+            else:
+                await callback.message.edit_text(
+                    "Это время уже занято. Выбери другое:",
+                    reply_markup=time_kb_from_list(free_times, d, "time"),
+                )
+            await callback.answer()
             return
     await state.update_data(time=t)
     await state.set_state(Booking.name)
@@ -476,7 +501,14 @@ async def resched_date(callback: CallbackQuery, state: FSMContext):
     _, d = callback.data.split("|", 1)
     await state.update_data(date=d)
     await state.set_state(Reschedule.time)
-    await callback.message.edit_text("Выбери новое время:", reply_markup=time_kb(d, "rtime"))
+    free_times = await get_free_times(d)
+    if not free_times:
+        await callback.answer("На эту дату всё занято. Выбери другую.", show_alert=True)
+        return
+    await callback.message.edit_text(
+        "Выбери новое время:",
+        reply_markup=time_kb_from_list(free_times, d, "rtime"),
+    )
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("rtime|"))
@@ -487,7 +519,15 @@ async def resched_time(callback: CallbackQuery, state: FSMContext):
     async with aiosqlite.connect(DB) as db:
         cur = await db.execute("SELECT 1 FROM appointments WHERE date=? AND time=?", (d, t))
         if await cur.fetchone():
-            await callback.answer("Это время уже занято!", show_alert=True)
+            free_times = await get_free_times(d)
+            if not free_times:
+                await callback.message.edit_text("На эту дату всё занято. Выбери другую.")
+            else:
+                await callback.message.edit_text(
+                    "Это время уже занято. Выбери другое:",
+                    reply_markup=time_kb_from_list(free_times, d, "rtime"),
+                )
+            await callback.answer()
             return
         cur = await db.execute(
             "SELECT user_id, username, service, date, time, name, phone FROM appointments WHERE id=?",
