@@ -83,6 +83,10 @@ class Booking(StatesGroup):
     name = State()
     phone = State()
 
+class AdminOffer(StatesGroup):
+    date = State()
+    time = State()
+
 async def init_db():
     async with aiosqlite.connect(DB) as db:
         await db.execute("""
@@ -99,10 +103,13 @@ async def init_db():
                 created_at TEXT
             )
         """)
-        try:
-            await db.execute("ALTER TABLE appointments ADD COLUMN status TEXT DEFAULT 'pending'")
-        except Exception:
-            pass
+        for col_sql in [
+            "ALTER TABLE appointments ADD COLUMN status TEXT DEFAULT 'pending'",
+        ]:
+            try:
+                await db.execute(col_sql)
+            except Exception:
+                pass
         await db.commit()
 
 async def notify_admins(text: str, reply_markup=None):
@@ -155,6 +162,20 @@ def time_kb(date_str):
             row.append(InlineKeyboardButton(text=t, callback_data=f"time|{date_str}|{t}"))
         buttons.append(row)
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+def admin_date_kb():
+    buttons = [[InlineKeyboardButton(text=d, callback_data=f"adate|{d}")] for d in SCHEDULE.keys()]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+def admin_time_kb(date_str):
+    times = SCHEDULE.get(date_str, [])
+    buttons = []
+    for i in range(0, len(times), 2):
+        row = []
+        for t in times[i:i+2]:
+            row.append(InlineKeyboardButton(text=t, callback_data=f"atime|{date_str}|{t}"))
+        buttons.append(row)
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 @dp.message(CommandStart())
@@ -248,6 +269,8 @@ async def choose_phone(message: Message, state: FSMContext):
         inline_keyboard=[[
             InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"conf|{appt_id}"),
             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"rej|{appt_id}"),
+        ], [
+            InlineKeyboardButton(text="📅 Предложить другое время", callback_data=f"offer|{appt_id}"),
         ]]
     )
 
@@ -328,6 +351,105 @@ async def reject_booking(callback: CallbackQuery):
         print(f"Не смог написать клиенту {user_id}: {e}")
     await callback.answer()
 
+@dp.callback_query(F.data.startswith("offer|"))
+async def offer_start(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Только админ может предлагать время.", show_alert=True)
+        return
+    appt_id = int(callback.data.split("|")[1])
+    await state.update_data(offer_id=appt_id)
+    await state.set_state(AdminOffer.date)
+    await callback.message.answer(
+        f"Выбери новую дату для заявки #{appt_id}:",
+        reply_markup=admin_date_kb(),
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("adate|"), AdminOffer.date)
+async def offer_choose_date(callback: CallbackQuery, state: FSMContext):
+    _, d = callback.data.split("|", 1)
+    await state.update_data(offer_date=d)
+    await state.set_state(AdminOffer.time)
+    await callback.message.edit_text(
+        f"Выбери время для {d}:",
+        reply_markup=admin_time_kb(d),
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("atime|"), AdminOffer.time)
+async def offer_choose_time(callback: CallbackQuery, state: FSMContext):
+    _, d, t = callback.data.split("|")
+    data = await state.get_data()
+    appt_id = data.get("offer_id")
+    await state.clear()
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute("SELECT user_id, service FROM appointments WHERE id=?", (appt_id,))
+        row = await cur.fetchone()
+        if not row:
+            await callback.answer("Заявка не найдена.", show_alert=True)
+            return
+        user_id, service = row
+        await db.execute(
+            "UPDATE appointments SET date=?, time=?, status='pending' WHERE id=?",
+            (d, t, appt_id),
+        )
+        await db.commit()
+    await callback.message.edit_text(f"📅 Предложено новое время для заявки #{appt_id}: {d} {t}.")
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Согласиться", callback_data=f"agree|{appt_id}"),
+            InlineKeyboardButton(text="❌ Отказаться", callback_data=f"decline|{appt_id}"),
+        ]]
+    )
+    try:
+        await bot.send_message(
+            user_id,
+            f"📅 Мастер предлагает другое время для твоей записи «{service}»:\n\n"
+            f"Дата: {d}\nВремя: {t}\n\n"
+            f"Подходит?",
+            reply_markup=kb,
+        )
+    except Exception as e:
+        print(f"Не смог написать клиенту {user_id}: {e}")
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("agree|"))
+async def agree_offer(callback: CallbackQuery):
+    appt_id = int(callback.data.split("|")[1])
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute("SELECT user_id, service, date, time FROM appointments WHERE id=?", (appt_id,))
+        row = await cur.fetchone()
+        if not row:
+            await callback.answer("Заявка не найдена.", show_alert=True)
+            return
+        user_id, service, date, time = row
+        if user_id != callback.from_user.id:
+            await callback.answer("Это не твоя заявка.", show_alert=True)
+            return
+        await db.execute("UPDATE appointments SET status='confirmed' WHERE id=?", (appt_id,))
+        await db.commit()
+    await callback.message.edit_text(
+        f"✅ Ты согласилась!\nУслуга: {service}\nДата: {date}\nВремя: {time}\nЖдём тебя 💅"
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("decline|"))
+async def decline_offer(callback: CallbackQuery):
+    appt_id = int(callback.data.split("|")[1])
+    async with aiosqlite.connect(DB) as db:
+        cur = await db.execute("SELECT user_id FROM appointments WHERE id=?", (appt_id,))
+        row = await cur.fetchone()
+        if not row:
+            await callback.answer("Заявка не найдена.", show_alert=True)
+            return
+        if row[0] != callback.from_user.id:
+            await callback.answer("Это не твоя заявка.", show_alert=True)
+            return
+        await db.execute("DELETE FROM appointments WHERE id=?", (appt_id,))
+        await db.commit()
+    await callback.message.edit_text("❌ Ты отказалась от предложенного времени. Запись удалена.")
+    await callback.answer()
+
 @dp.message(F.text == "📅 Мои записи")
 async def my(message: Message):
     async with aiosqlite.connect(DB) as db:
@@ -399,12 +521,15 @@ async def admin(message: Message):
                 inline_keyboard=[[
                     InlineKeyboardButton(text="✅ Подтвердить", callback_data=f"conf|{appt_id}"),
                     InlineKeyboardButton(text="❌ Отклонить", callback_data=f"rej|{appt_id}"),
+                ], [
+                    InlineKeyboardButton(text="📅 Предложить другое время", callback_data=f"offer|{appt_id}"),
                 ]]
             )
         else:
             kb = InlineKeyboardMarkup(
                 inline_keyboard=[[
                     InlineKeyboardButton(text="❌ Отменить", callback_data=f"rej|{appt_id}"),
+                    InlineKeyboardButton(text="📅 Предложить другое время", callback_data=f"offer|{appt_id}"),
                 ]]
             )
         await message.answer(text, parse_mode="HTML", disable_web_page_preview=True, reply_markup=kb)
