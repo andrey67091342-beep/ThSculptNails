@@ -39,39 +39,41 @@ SERVICES = {
     "Наращивание 5+": 1500,
 }
 
-# Декабрь + Январь
+# Расписание по месяцам
 SCHEDULE = {
-    "10.12.2026": ["17:00"],
-    "11.12.2026": ["17:00"],
-    "13.12.2026": ["11:00"],
-    "14.12.2026": ["11:00"],
-    "16.12.2026": ["17:00", "21:00"],
-    "17.12.2026": ["17:00", "21:00"],
-    "20.12.2026": ["17:00", "21:00"],
-    "21.12.2026": ["11:00", "11:30", "18:00"],
-    "25.12.2026": ["17:00", "21:00"],
-    "26.12.2026": ["17:00", "21:00"],
-    "28.12.2026": ["11:00", "18:00"],
-    "30.12.2026": ["17:00"],
-    "31.12.2026": ["12:00"],
-
-    # январь (пример — поправь под себя)
-    "03.01.2027": ["11:00", "17:00"],
-    "04.01.2027": ["11:00", "17:00"],
-    "05.01.2027": ["11:00", "17:00"],
-    "06.01.2027": ["11:00", "17:00"],
-    "08.01.2027": ["11:00", "17:00"],
-    "09.01.2027": ["11:00", "17:00"],
-    "10.01.2027": ["11:00", "17:00"],
-    "15.01.2027": ["11:00", "17:00", "21:00"],
-    "16.01.2027": ["11:00", "17:00", "21:00"],
-    "17.01.2027": ["11:00", "17:00"],
-    "22.01.2027": ["11:00", "17:00"],
-    "23.01.2027": ["11:00", "17:00"],
-    "24.01.2027": ["11:00", "17:00"],
-    "29.01.2027": ["11:00", "17:00"],
-    "30.01.2027": ["11:00", "17:00"],
-    "31.01.2027": ["11:00", "17:00"],
+    "Декабрь": {
+        "10.12.2026": ["17:00"],
+        "11.12.2026": ["17:00"],
+        "13.12.2026": ["11:00"],
+        "14.12.2026": ["11:00"],
+        "16.12.2026": ["17:00", "21:00"],
+        "17.12.2026": ["17:00", "21:00"],
+        "20.12.2026": ["17:00", "21:00"],
+        "21.12.2026": ["11:00", "11:30", "18:00"],
+        "25.12.2026": ["17:00", "21:00"],
+        "26.12.2026": ["17:00", "21:00"],
+        "28.12.2026": ["11:00", "18:00"],
+        "30.12.2026": ["17:00"],
+        "31.12.2026": ["12:00"],
+    },
+    "Январь": {
+        "03.01.2027": ["11:00", "17:00"],
+        "04.01.2027": ["11:00", "17:00"],
+        "05.01.2027": ["11:00", "17:00"],
+        "06.01.2027": ["11:00", "17:00"],
+        "08.01.2027": ["11:00", "17:00"],
+        "09.01.2027": ["11:00", "17:00"],
+        "10.01.2027": ["11:00", "17:00"],
+        "15.01.2027": ["11:00", "17:00", "21:00"],
+        "16.01.2027": ["11:00", "17:00", "21:00"],
+        "17.01.2027": ["11:00", "17:00"],
+        "22.01.2027": ["11:00", "17:00"],
+        "23.01.2027": ["11:00", "17:00"],
+        "24.01.2027": ["11:00", "17:00"],
+        "29.01.2027": ["11:00", "17:00"],
+        "30.01.2027": ["11:00", "17:00"],
+        "31.01.2027": ["11:00", "17:00"],
+    },
 }
 
 PRICE_TEXT = (
@@ -97,6 +99,7 @@ PRICE_TEXT = (
 )
 
 class Booking(StatesGroup):
+    month = State()
     date = State()
     time = State()
     name = State()
@@ -160,18 +163,24 @@ def service_kb():
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def date_kb():
-    buttons = [[InlineKeyboardButton(text=d, callback_data=f"date|{d}")] for d in SCHEDULE.keys()]
+def month_kb():
+    buttons = [[InlineKeyboardButton(text=m, callback_data=f"month|{m}")] for m in SCHEDULE.keys()]
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def time_kb(date_str):
-    times = SCHEDULE.get(date_str, [])
+def date_kb(month):
+    dates = SCHEDULE.get(month, {}).keys()
+    buttons = [[InlineKeyboardButton(text=d, callback_data=f"date|{month}|{d}")] for d in dates]
+    buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+def time_kb(month, date_str):
+    times = SCHEDULE.get(month, {}).get(date_str, [])
     buttons = []
     for i in range(0, len(times), 2):
         row = []
         for t in times[i:i+2]:
-            row.append(InlineKeyboardButton(text=t, callback_data=f"time|{date_str}|{t}"))
+            row.append(InlineKeyboardButton(text=t, callback_data=f"time|{month}|{date_str}|{t}"))
         buttons.append(row)
     buttons.append([InlineKeyboardButton(text="❌ Отмена", callback_data="cancel")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
@@ -196,21 +205,29 @@ async def book(message: Message, state: FSMContext):
 async def choose_service(callback: CallbackQuery, state: FSMContext):
     _, name = callback.data.split("|", 1)
     await state.update_data(service=name)
+    await state.set_state(Booking.month)
+    await callback.message.edit_text("Выбери месяц:", reply_markup=month_kb())
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("month|"))
+async def choose_month(callback: CallbackQuery, state: FSMContext):
+    _, m = callback.data.split("|", 1)
+    await state.update_data(month=m)
     await state.set_state(Booking.date)
-    await callback.message.edit_text("Выбери дату:", reply_markup=date_kb())
+    await callback.message.edit_text("Выбери дату:", reply_markup=date_kb(m))
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("date|"))
 async def choose_date(callback: CallbackQuery, state: FSMContext):
-    _, d = callback.data.split("|", 1)
+    _, m, d = callback.data.split("|", 2)
     await state.update_data(date=d)
     await state.set_state(Booking.time)
-    await callback.message.edit_text("Выбери время:", reply_markup=time_kb(d))
+    await callback.message.edit_text("Выбери время:", reply_markup=time_kb(m, d))
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("time|"))
 async def choose_time(callback: CallbackQuery, state: FSMContext):
-    _, d, t = callback.data.split("|")
+    _, m, d, t = callback.data.split("|")
     async with aiosqlite.connect(DB) as db:
         cur = await db.execute(
             "SELECT 1 FROM appointments WHERE date=? AND time=? AND status='confirmed'",
