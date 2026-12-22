@@ -39,6 +39,7 @@ SERVICES = {
     "Наращивание 5+": 1500,
 }
 
+# Декабрь + Январь
 SCHEDULE = {
     "10.12.2026": ["17:00"],
     "11.12.2026": ["17:00"],
@@ -53,6 +54,24 @@ SCHEDULE = {
     "28.12.2026": ["11:00", "18:00"],
     "30.12.2026": ["17:00"],
     "31.12.2026": ["12:00"],
+
+    # январь (пример — поправь под себя)
+    "03.01.2027": ["11:00", "17:00"],
+    "04.01.2027": ["11:00", "17:00"],
+    "05.01.2027": ["11:00", "17:00"],
+    "06.01.2027": ["11:00", "17:00"],
+    "08.01.2027": ["11:00", "17:00"],
+    "09.01.2027": ["11:00", "17:00"],
+    "10.01.2027": ["11:00", "17:00"],
+    "15.01.2027": ["11:00", "17:00", "21:00"],
+    "16.01.2027": ["11:00", "17:00", "21:00"],
+    "17.01.2027": ["11:00", "17:00"],
+    "22.01.2027": ["11:00", "17:00"],
+    "23.01.2027": ["11:00", "17:00"],
+    "24.01.2027": ["11:00", "17:00"],
+    "29.01.2027": ["11:00", "17:00"],
+    "30.01.2027": ["11:00", "17:00"],
+    "31.01.2027": ["11:00", "17:00"],
 }
 
 PRICE_TEXT = (
@@ -371,12 +390,16 @@ async def admin(message: Message):
     if message.from_user.id not in ADMIN_IDS:
         await message.answer("Нет доступа.")
         return
-    async with aiosqlite.connect(DB) as db:
-        cur = await db.execute(
-            "SELECT id, service, date, time, name, phone, username, user_id, status "
-            "FROM appointments ORDER BY date, time"
-        )
-        rows = await cur.fetchall()
+    try:
+        async with aiosqlite.connect(DB) as db:
+            cur = await db.execute(
+                "SELECT id, service, date, time, name, phone, username, user_id, status "
+                "FROM appointments ORDER BY date, time"
+            )
+            rows = await cur.fetchall()
+    except Exception as e:
+        await message.answer(f"Ошибка чтения базы: {e}")
+        return
     if not rows:
         await message.answer("Записей нет.")
         return
